@@ -1,0 +1,71 @@
+name: Gerar APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Preparar o jogo
+        run: |
+          mkdir -p www/lib
+          cp index.html www/index.html
+          for url in \
+            https://cdn.jsdelivr.net/npm/countup.js@2.8.0/dist/countUp.umd.js \
+            https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js \
+            https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.js \
+            https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.4/howler.min.js
+          do
+            nome=$(basename "$url")
+            curl -fsSL "$url" -o "www/lib/$nome"
+            sed -i "s|$url|lib/$nome|g" www/index.html
+          done
+      - name: Criar o projeto Android
+        run: |
+          npm init -y
+          npm install @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8
+          echo '{"appId":"com.duelo.aoluar","appName":"Duelo ao Luar","webDir":"www"}' > capacitor.config.json
+          npx cap add android
+          sed -i 's|android:name=".MainActivity"|android:name=".MainActivity" android:screenOrientation="sensorLandscape"|' android/app/src/main/AndroidManifest.xml
+          sed -i "s|versionCode 1|versionCode ${{ github.run_number }}|" android/app/build.gradle
+          cat > android/app/src/main/java/com/duelo/aoluar/MainActivity.java <<'JAVA'
+          package com.duelo.aoluar;
+
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (!hasFocus) return;
+                  WindowInsetsControllerCompat c =
+                      WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                  c.setSystemBarsBehavior(
+                      WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                  c.hide(WindowInsetsCompat.Type.systemBars());
+              }
+          }
+          JAVA
+      - name: Compilar
+        run: |
+          mkdir -p ~/.android
+          cp debug.keystore ~/.android/debug.keystore
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../duelo-ao-luar.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: duelo-ao-luar-apk
+          path: duelo-ao-luar.apk
